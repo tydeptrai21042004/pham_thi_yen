@@ -8,7 +8,6 @@ import os
 import warnings
 from typing import Any
 
-import cv2
 import numpy as np
 try:
     import pywt
@@ -337,6 +336,7 @@ def _host_bgr_to_embed_space(img_bgr: np.ndarray, color_space: str = "YCrCb") ->
     if color_space.upper() == "RGB":
         return img_bgr[:, :, ::-1].copy()
     if color_space.upper() == "YCRCB":
+        import cv2  # legacy-only dependency; blind experiments do not need OpenCV
         return cv2.cvtColor(img_bgr, cv2.COLOR_BGR2YCrCb).astype(np.uint8)
     raise ValueError(f"Unsupported host embedding color space {color_space}")
 
@@ -346,6 +346,7 @@ def _embed_space_to_host_bgr(img_embed: np.ndarray, color_space: str = "YCrCb") 
     if color_space.upper() == "RGB":
         return img_embed[:, :, ::-1].copy()
     if color_space.upper() == "YCRCB":
+        import cv2  # legacy-only dependency; blind experiments do not need OpenCV
         return cv2.cvtColor(img_embed, cv2.COLOR_YCrCb2BGR).astype(np.uint8)
     raise ValueError(f"Unsupported host embedding color space {color_space}")
 

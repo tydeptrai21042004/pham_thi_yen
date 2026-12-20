@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import numpy as np
+import sys
 import pytest
 from scipy.linalg import hessenberg
 
@@ -16,12 +17,14 @@ from watermarklab.methods.proposal_blind_hess import (
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "data" / "host" / "tiffany.bmp"
 WM = ROOT / "data" / "watermark" / "wm.png"
+sys.path.insert(0, str(ROOT / "scripts"))
+from run_blind_revision_experiments import load_wm
 
 
 @pytest.fixture(scope="module")
 def setup():
     host = load_host_rgb(HOST)
-    wm = load_watermark_binary(WM, size=32)
+    wm = load_wm("W1", 32)
     m = ProposalBlindHess()
     marked, key = m.embed(host, wm)
     return host, wm, m, marked, key

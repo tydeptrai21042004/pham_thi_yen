@@ -70,6 +70,7 @@ class BlindHessParams:
     soft_decoding: bool = True          # False = hard majority vote (ablation)
     beta_step_cap: float = float(np.pi / 4)
     arnold_iter: int = 10
+    repeat_limit: int | None = None  # fixed public limit for repetition ablation
     resync: bool = True
     resync_z_threshold: float = 1.2     # null (unmarked / misaligned) z ~ 1.0
     resync_z_stop: float = 2.5          # early stop once clearly aligned
@@ -248,6 +249,10 @@ class _Layout:
         self.R = len(perm) // P
         if self.R < 1:
             raise ValueError(f"Capacity exceeded: {P} payload bits but only {len(perm)} blocks in {params.subbands}")
+        if params.repeat_limit is not None:
+            if params.repeat_limit < 1:
+                raise ValueError("repeat_limit must be positive")
+            self.R = min(self.R, params.repeat_limit)
         self.pos = perm[: self.R * P]
         self.bit_index = np.arange(len(self.pos)) % P
         self.band = band_id[self.pos]
