@@ -6,3 +6,4 @@ pandas
 pytest
 opencv-python
 PyWavelets
+cryptography>=41

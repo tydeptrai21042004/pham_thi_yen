@@ -13,7 +13,7 @@ try:
     import pywt
 except Exception:  # pragma: no cover - tests may run before requirements are installed
     pywt = None
-from scipy.linalg import hessenberg
+from watermarklab.methods.fast_hessenberg import hessenberg  # bit-exact, low-overhead LAPACK path
 
 from watermarklab.common.dwt import split_4bands, merge_4bands
 from watermarklab.common.chaos import arnold_scramble, arnold_unscramble
@@ -581,11 +581,14 @@ def _q4_stat(Qm: np.ndarray) -> float:
     return float(Qm[1, 1] ** 2 + Qm[2, 1] ** 2)
 
 
+_EYE = {n: np.eye(n, dtype=np.float64) for n in (4, 8, 16)}
+
+
 def _givens4(a: int, b: int, theta: float, size: int = 4) -> np.ndarray:
     """Size-generalized Givens rotation; the 4x4 branch is unchanged."""
     if size not in (4, 8, 16):
         raise ValueError("Only tested experimental block sizes 4, 8, 16 are supported")
-    G = np.eye(size, dtype=np.float64)
+    G = _EYE[size].copy()          # identical to np.eye(size), without re-allocating the pattern
     c = math.cos(float(theta))
     s = math.sin(float(theta))
     G[a, a] = c
@@ -617,7 +620,7 @@ def _q4_givens_loss(block0: np.ndarray, Hh: np.ndarray, Qtrial: np.ndarray, bit:
         extra_margin = 0.0
 
     block_trial = Qtrial @ Hh @ Qtrial.T
-    mse = float(np.mean((block0 - block_trial) ** 2))
+    mse = float(((block0 - block_trial) ** 2).mean())   # same reduction as np.mean
     loss = (
         margin_loss
         + float(params.q4_givens_mse_weight) * math.sqrt(max(mse, 0.0))
@@ -646,6 +649,10 @@ def _build_q4_candidate(block: np.ndarray, bit: int, params: ProposalParams) -> 
             )
         )
 
+    target_margin = float(params.q4_margin)
+    w_extra = float(params.q4_givens_extra_margin_weight)
+    prune_ok = float(params.q4_givens_mse_weight) >= 0.0 and w_extra >= 0.0
+
     for pass_idx in range(max(1, int(params.q4_givens_passes))):
         theta_grid = grids[min(pass_idx, len(grids) - 1)]
         improved = False
@@ -664,6 +671,15 @@ def _build_q4_candidate(block: np.ndarray, bit: int, params: ProposalParams) -> 
                     continue
                 G = _givens4(a, b, float(th), size=block.shape[0])
                 Qtrial = G @ best_Q
+                if prune_ok:
+                    # Exact pruning: loss = m + w*sqrt(mse) + w2*e with every term >= 0, and
+                    # IEEE rounding is monotone, so fl(m + w2*e) > best_loss implies
+                    # loss > best_loss; such a trial can never become the new best.
+                    sm = _q4_signed_margin_from_Q(Qtrial, bit, params)
+                    m_loss = (target_margin - sm) if sm < target_margin else 0.0
+                    e_term = w_extra * max((sm - target_margin) if sm >= target_margin else 0.0, 0.0)
+                    if m_loss + e_term > local_best_key[0]:
+                        continue
                 loss, mse, signed_margin = _q4_givens_loss(block, Hh, Qtrial, bit, params)
                 key = (loss, mse, -signed_margin)
                 if key < local_best_key:
