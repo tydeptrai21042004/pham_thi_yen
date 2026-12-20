@@ -13,6 +13,7 @@ from watermarklab.methods.dwt_wht_svd2024 import DWTWHTSVD2024
 from watermarklab.methods.qwt_qsvd_zhang2022 import QWTQSVDZhang2022
 from watermarklab.methods.zhu2021_iwt_svd import Zhu2021IWTSVD
 from watermarklab.methods.proposal_qh_dwt_hess import ProposalQHDWTHess, ProposalParams
+from watermarklab.methods.proposal_blind_hess import ProposalBlindHess, BlindHessParams
 
 BASELINE_METHOD_IDS = [
     "abodena2022_lwt_dct_hess",
@@ -28,7 +29,9 @@ BASELINE_METHOD_IDS = [
     "qwt_qsvd_zhang2022_semiblind",
     "zhu2021_iwt_svd_adapted",
 ]
-DEFAULT_METHOD_IDS = BASELINE_METHOD_IDS + ["proposal"]
+# "proposal_blind" is the revised (blind) method; "proposal" is the legacy semi-blind
+# method, kept only to reproduce the first-submission tables and the leakage audit.
+DEFAULT_METHOD_IDS = BASELINE_METHOD_IDS + ["proposal_blind", "proposal"]
 
 
 def build_methods(
@@ -37,6 +40,7 @@ def build_methods(
     baseline_modes: dict[str, str] | None = None,
     guo_options: dict[str, Any] | None = None,
     gaata_options: dict[str, Any] | None = None,
+    blind_options: dict[str, Any] | None = None,
 ):
     """Build registered methods.
 
@@ -48,6 +52,9 @@ def build_methods(
     baseline_modes = dict(baseline_modes or {})
     guo_options = dict(guo_options or {})
     gaata_options = dict(gaata_options or {})
+    blind_options = dict(blind_options or {})
+    blind_params = blind_options.get("params")
+    blind_params = blind_params if isinstance(blind_params, BlindHessParams) else BlindHessParams.from_dict(blind_params)
 
     all_methods = {
         "abodena2022_lwt_dct_hess": Abodena2022LWTDCTHessenberg(mode=baseline_modes.get("abodena2022_lwt_dct_hess", "adapt")),
@@ -63,6 +70,7 @@ def build_methods(
         "qwt_qsvd_zhang2022_semiblind": QWTQSVDZhang2022(mode=baseline_modes.get("qwt_qsvd_zhang2022_semiblind", "adapt"), extraction_mode="semi-blind"),
         "zhu2021_iwt_svd_adapted": Zhu2021IWTSVD(mode=baseline_modes.get("zhu2021_iwt_svd_adapted", "adapt")),
         "proposal": ProposalQHDWTHess(params=proposal_params, **proposal_options),
+        "proposal_blind": ProposalBlindHess(params=blind_params, secret=str(blind_options.get("secret", "KB123"))),
     }
 
     if selected is None:
@@ -100,6 +108,8 @@ __all__ = [
     "Zhu2021IWTSVD",
     "ProposalQHDWTHess",
     "ProposalParams",
+    "ProposalBlindHess",
+    "BlindHessParams",
     "BASELINE_METHOD_IDS",
     "DEFAULT_METHOD_IDS",
     "build_methods",

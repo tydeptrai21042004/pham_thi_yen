@@ -352,6 +352,8 @@ def run_benchmark(
     guo_options: dict[str, Any] | None = None,
     gaata_options: dict[str, Any] | None = None,
     resume_attacks: bool = False,
+    watermark_size: int = 64,
+    blind_options: dict[str, Any] | None = None,
 ):
     host_dir = Path(host_dir)
     output_dir = Path(output_dir)
@@ -383,6 +385,7 @@ def run_benchmark(
         baseline_modes=runtime_baseline_modes,
         guo_options=guo_options,
         gaata_options=gaata_options,
+        blind_options=blind_options,
     )
     host_paths = list_image_files(host_dir)
     if max_images is not None:
@@ -390,7 +393,7 @@ def run_benchmark(
     if not host_paths:
         raise ValueError(f"No host images found in {host_dir}")
 
-    watermark = load_watermark_binary(watermark_path, invert=invert_watermark)
+    watermark = load_watermark_binary(watermark_path, size=int(watermark_size), invert=invert_watermark)
     attacks = default_attack_suite(include_none=True, preset=attack_preset)
 
     rows: list[dict] = []
@@ -457,6 +460,11 @@ def run_benchmark(
                     key_info["guo_param_source"] = guo_param_source
                     key_info["guo_lambda_strength"] = float(method.lambda_strength)
                     key_info["guo_k_mode"] = str(method.k_mode)
+                if method_id == "proposal_blind":
+                    key_info["blind_effective_configuration"] = json.dumps(key.params.to_dict(), sort_keys=True, default=_json_default)
+                    key_info["blind_repetition"] = int(key.stats.get("repetition", 0))
+                    key_info["blind_q_domain_fraction"] = float(key.stats.get("q_domain_fraction", float("nan")))
+                    key_info["blind_side_information_bytes"] = 0
                 if hasattr(key, "repeat_factor"):
                     key_info["proposal_repeat_factor"] = getattr(key, "repeat_factor")
                     key_info["proposal_usable_blocks"] = getattr(key, "usable_blocks")
@@ -550,12 +558,15 @@ def run_benchmark(
 
                             # Watermark extracted after this attack.
                             save_image(attack_base / "watermark_extracted_after_attack.png", extracted)
+                        sync_info = getattr(method, "last_extract_info", None) if method_id == "proposal_blind" else None
                         attack_row = {
                             "method_id": method_id,
                             "method_name": method.name,
                             "image": image_name,
                             "attack": attack.name,
                             "phase": "after_attack",
+                            **({"blind_resync_transform": str(sync_info.get("transform", "identity")),
+                                "blind_resync_z": float(sync_info.get("z", float("nan")))} if sync_info else {}),
                             "psnr": psnr(host, attacked),
                             "ssim": ssim(host, attacked),
                             "nc": nc(watermark, extracted),
@@ -2283,8 +2294,16 @@ def main():
     parser.add_argument("--phase", default="normal", choices=["normal", "optimize", "optimization", "proposal-plot", "proposal_plot", "plot-proposal", "proposal-ablation", "proposal_ablation", "ablation", "proposal-size-sweep", "proposal_size_sweep", "size-sweep", "proposal-hparam-sweep", "proposal_hparam_sweep", "hparam-sweep", "neural"], help="normal: run benchmark; optimize: search/export parameters; proposal-plot: generate NC-vs-attack plots; proposal-ablation: run proposal component ablations; proposal-size-sweep: run the proposal over multiple resized host/watermark sizes; proposal-hparam-sweep: grid sweep Tier-1 proposal hyperparameters q4_tau, q4_margin, h01_q, h01_margin.")
     parser.add_argument("--host-dir", default="data/host")
     parser.add_argument("--watermark", default="data/watermark/wm.png")
+    parser.add_argument("--watermark-size", type=int, default=64, help="Side of the square binary watermark loaded for the normal benchmark (64 = legacy protocol; 32 = blind proposal main operating point).")
+    parser.add_argument("--blind-preset", default="psnr40", choices=["psnr38", "psnr40", "psnr42", "psnr44", "psnr46"], help="proposal_blind: quantization-step preset tuned on data/host_train to the given mean RGB PSNR.")
+    parser.add_argument("--blind-q", type=float, default=None, help="proposal_blind: explicit quantization step q (overrides --blind-preset).")
+    parser.add_argument("--blind-mode", default="adaptive", choices=["adaptive", "h22", "qdir"], help="proposal_blind: adaptive dual-domain (default) or single-domain ablations.")
+    parser.add_argument("--blind-subbands", default="LL,LH,HL", help="proposal_blind: comma-separated DWT sub-bands used for embedding.")
+    parser.add_argument("--blind-hard-vote", action="store_true", help="proposal_blind ablation: hard majority vote instead of soft decoding.")
+    parser.add_argument("--blind-no-resync", action="store_true", help="proposal_blind: disable blind self-resynchronisation.")
+    parser.add_argument("--blind-secret", default="KB123", help="proposal_blind: secret key string.")
     parser.add_argument("--output", default="results/common_benchmark")
-    parser.add_argument("--methods", default="all", help="Comma-separated: all,baselines,kumar2021,guo2017_dwt_qr_fa,gaata2022_dwt_hess_fwa,dwt_hd_svd_2025,hess_nha2023,roy2018_dwt_svd,dwt_wht_svd_2024,qwt_qsvd_zhang2022_blind,qwt_qsvd_zhang2022_semiblind,zhu2021_iwt_svd_adapted,abodena2022_lwt_dct_hess,su2016_contourlet_hess,proposal")
+    parser.add_argument("--methods", default="all", help="Comma-separated: all,baselines,kumar2021,guo2017_dwt_qr_fa,gaata2022_dwt_hess_fwa,dwt_hd_svd_2025,hess_nha2023,roy2018_dwt_svd,dwt_wht_svd_2024,qwt_qsvd_zhang2022_blind,qwt_qsvd_zhang2022_semiblind,zhu2021_iwt_svd_adapted,abodena2022_lwt_dct_hess,su2016_contourlet_hess,proposal,proposal_blind")
     parser.add_argument("--neural-device", default="auto", choices=["auto", "cpu", "cuda"], help="Neural phase: device for WAM (TrustMark uses its upstream default).")
     parser.add_argument("--neural-model-type", default="Q", choices=["B", "C", "P", "Q"], help="Neural phase: TrustMark model variant.")
     parser.add_argument("--neural-max-attacks", type=int, default=0, help="Neural phase: attack count limit per host (0 = entire preset).")
@@ -2617,6 +2636,18 @@ def main():
         guo_options=guo_options,
         gaata_options=gaata_options,
         resume_attacks=args.resume_attack_journal,
+        watermark_size=int(args.watermark_size),
+        blind_options={
+            "secret": str(args.blind_secret),
+            "params": {
+                "preset": str(args.blind_preset),
+                "q": args.blind_q,
+                "mode": str(args.blind_mode),
+                "subbands": str(args.blind_subbands),
+                "soft_decoding": not bool(args.blind_hard_vote),
+                "resync": not bool(args.blind_no_resync),
+            },
+        },
     )
     if not result["results"].empty:
         print(f"Saved per-image results to: {Path(args.output) / 'per_image_attack_results.csv'}")

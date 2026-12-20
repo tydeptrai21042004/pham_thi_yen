@@ -16,7 +16,7 @@ def test_clean_method_registry_contains_only_requested_methods():
         "qwt_qsvd_zhang2022_semiblind",
         "zhu2021_iwt_svd_adapted",
     ]
-    assert DEFAULT_METHOD_IDS == BASELINE_METHOD_IDS + ["proposal"]
+    assert DEFAULT_METHOD_IDS == BASELINE_METHOD_IDS + ["proposal_blind", "proposal"]
     assert list(build_methods(["baselines"]).keys()) == BASELINE_METHOD_IDS
     assert list(build_methods(["all"]).keys()) == DEFAULT_METHOD_IDS
 
